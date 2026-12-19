@@ -5,3 +5,5 @@ models
 __pycache__
 node_modules
 _site
+build
+*.egg-info

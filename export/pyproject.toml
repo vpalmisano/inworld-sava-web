@@ -1,0 +1,33 @@
+[project]
+name = "inworld-sava-web-export"
+version = "0.1.0"
+description = "Export Inworld SAVA checkpoints as streaming ONNX models for inworld-sava-web"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "inworld-sava>=1.0",
+    "numpy",
+    "onnx>=1.17",
+    "onnx-ir",
+    "onnxruntime>=1.32",
+    "torch>=2.1",
+]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["export"]
+
+[dependency-groups]
+test = ["pytest"]
+
+[tool.uv]
+package = false
+default-groups = ["test"]
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+python_files = ["test_*.py"]

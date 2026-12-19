@@ -78,19 +78,66 @@ def export(model, model_path, manifest_path):
     Path(manifest_path).write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
 
 
+def compress_weights(model_path, output_path, mode):
+    """Store MatMul weights compactly, decoded back to FP32 by a constant-foldable node.
+
+    ``fp16`` stores weights as float16 behind a Cast; ``int8`` stores symmetric
+    per-output-channel int8 weights behind a DequantizeLinear. ONNX Runtime folds
+    these nodes when the session is created, so inference runs at FP32 speed (the
+    int8 variant needs the ``disable_quant_qdq`` session option to be folded).
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    model = onnx.load(str(model_path))
+    graph = model.graph
+    users = {}
+    for node in graph.node:
+        for index, name in enumerate(node.input):
+            users.setdefault(name, []).append((node.op_type, index))
+    decoders = []
+    for initializer in list(graph.initializer):
+        name = initializer.name
+        if (initializer.data_type != TensorProto.FLOAT or len(initializer.dims) != 2
+                or not users.get(name)
+                or any(user != ('MatMul', 1) for user in users[name])):
+            continue
+        weight = numpy_helper.to_array(initializer)
+        graph.initializer.remove(initializer)
+        if mode == 'fp16':
+            graph.initializer.append(numpy_helper.from_array(weight.astype(np.float16), f'{name}_fp16'))
+            decoders.append(helper.make_node('Cast', [f'{name}_fp16'], [name],
+                                             name=f'{name}_decode', to=TensorProto.FLOAT))
+        elif mode == 'int8':
+            scale = np.maximum(np.abs(weight).max(axis=0) / 127, np.finfo(np.float32).tiny)
+            scale = scale.astype(np.float32)
+            quantized = np.clip(np.round(weight / scale), -127, 127).astype(np.int8)
+            graph.initializer.extend([numpy_helper.from_array(quantized, f'{name}_int8'),
+                                      numpy_helper.from_array(scale, f'{name}_scale')])
+            decoders.append(helper.make_node('DequantizeLinear', [f'{name}_int8', f'{name}_scale'],
+                                             [name], name=f'{name}_decode', axis=1))
+        else:
+            raise ValueError(f'Unknown weight compression mode: {mode}')
+    nodes = decoders + list(graph.node)
+    del graph.node[:]
+    graph.node.extend(nodes)
+    onnx.checker.check_model(model)
+    onnx.save(model, str(output_path))
+
+
 def quantize_models(model_path):
-    from onnxruntime.quantization import QuantType, quantize_dynamic
     from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
 
     model_path = Path(model_path)
-    q4_path = model_path.with_name(f'{model_path.stem}-q4.onnx')
-    q8_path = model_path.with_name(f'{model_path.stem}-q8.onnx')
-    quantizer = MatMulNBitsQuantizer(str(model_path), bits=4, block_size=32,
-                                     is_symmetric=True, op_types_to_quantize=('MatMul',))
+    compress_weights(model_path, model_path.with_name(f'{model_path.stem}-fp16.onnx'), 'fp16')
+    compress_weights(model_path, model_path.with_name(f'{model_path.stem}-q8.onnx'), 'int8')
+    # MatMulNBits is fast on WebGPU but slow on WASM. accuracy_level=4 selects the
+    # int8 compute kernel on native CPU and is ignored where unsupported.
+    quantizer = MatMulNBitsQuantizer(str(model_path), bits=4, block_size=32, is_symmetric=True,
+                                     accuracy_level=4, op_types_to_quantize=('MatMul',))
     quantizer.process()
-    quantizer.model.save_model_to_file(str(q4_path))
-    quantize_dynamic(model_path, q8_path, op_types_to_quantize=['MatMul'],
-                     weight_type=QuantType.QInt8)
+    quantizer.model.save_model_to_file(str(model_path.with_name(f'{model_path.stem}-q4.onnx')))
 
 
 def main():

@@ -33,12 +33,16 @@ createApp({
         value: 'https://huggingface.co/vpalmisano/inworld-sava-web/resolve/main/sava.onnx',
       },
       {
-        title: 'Q4',
-        value: 'https://huggingface.co/vpalmisano/inworld-sava-web/resolve/main/sava-q4.onnx',
+        title: 'FP16 weights',
+        value: 'https://huggingface.co/vpalmisano/inworld-sava-web/resolve/main/sava-fp16.onnx',
       },
       {
         title: 'Q8',
         value: 'https://huggingface.co/vpalmisano/inworld-sava-web/resolve/main/sava-q8.onnx',
+      },
+      {
+        title: 'Q4',
+        value: 'https://huggingface.co/vpalmisano/inworld-sava-web/resolve/main/sava-q4.onnx',
       },
       { title: 'Custom URL', value: 'custom' },
     ];
@@ -204,11 +208,11 @@ createApp({
       const message = cause instanceof Error ? cause.message : String(cause);
 
       if (message.includes('SAVA inference is slow')) {
-        const usingQ8Wasm = modelUrl.value.endsWith('sava-q8.onnx') && backend.value === 'wasm';
+        const usingQ4Wasm = modelUrl.value.endsWith('sava-q4.onnx') && backend.value !== 'webgpu';
 
-        const hint = usingQ8Wasm
-          ? 'Try WebGPU or close other applications to free resources.'
-          : 'Try the F32 model with the WASM backend; Q8/Q4 can be slower on some devices.';
+        const hint = usingQ4Wasm
+          ? 'Q4 is slow on WASM; try the FP32, FP16 weights, or Q8 model, or the WebGPU backend.'
+          : 'Try WebGPU or close other applications to free resources.';
 
         error.value = `${message}. ${hint}`;
       } else error.value = message;

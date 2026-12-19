@@ -71,16 +71,19 @@ async function load(message: Extract<WorkerRequest, { type: 'load' }>): Promise<
   ort.env.wasm.numThreads = message.numThreads ?? 1;
   let backend: 'wasm' | 'webgpu' = message.backend === 'wasm' ? 'wasm' : 'webgpu';
 
+  // Fold DequantizeLinear on int8 weights into FP32 constants at load time;
+  // otherwise ONNX Runtime keeps them as QDQ units and inference is much slower.
+  const options = (provider: 'wasm' | 'webgpu'): ort.InferenceSession.SessionOptions => ({
+    executionProviders: [provider],
+    extra: { session: { disable_quant_qdq: '1' } },
+  });
+
   try {
-    session = await ort.InferenceSession.create(message.modelUrl, {
-      executionProviders: [backend],
-    });
+    session = await ort.InferenceSession.create(message.modelUrl, options(backend));
   } catch (error) {
     if (message.backend !== 'auto') throw error;
     backend = 'wasm';
-    session = await ort.InferenceSession.create(message.modelUrl, {
-      executionProviders: [backend],
-    });
+    session = await ort.InferenceSession.create(message.modelUrl, options(backend));
   }
   send({ type: 'ready', backend });
 }

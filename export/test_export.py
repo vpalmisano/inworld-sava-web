@@ -26,10 +26,20 @@ def test_export_streaming_matches_reference(tmp_path, monkeypatch):
     path = tmp_path / 'models' / 'sava.onnx'
     manifest_path = tmp_path / 'models' / 'sava.json'
     manifest = json.loads(manifest_path.read_text())
-    variants = [path, path.with_name('sava-q4.onnx'), path.with_name('sava-q8.onnx')]
-    assert any(node.op_type == 'MatMulNBits' for node in onnx.load(variants[1]).graph.node)
-    assert any(node.op_type == 'MatMulInteger' for node in onnx.load(variants[2]).graph.node)
-    sessions = [onnxruntime.InferenceSession(str(variant), providers=['CPUExecutionProvider'])
+    variants = [path, path.with_name('sava-fp16.onnx'), path.with_name('sava-q8.onnx'),
+                path.with_name('sava-q4.onnx')]
+    tolerances = [1e-5, 1e-3, 0.05, 0.05]
+    weights = {initializer.name: initializer.data_type
+               for initializer in onnx.load(variants[1]).graph.initializer}
+    assert not any(node.op_type == 'MatMul' and weights.get(node.input[1]) == onnx.TensorProto.FLOAT
+                   for node in onnx.load(variants[1]).graph.node)
+    assert onnx.TensorProto.FLOAT16 in weights.values()
+    assert any(node.op_type == 'DequantizeLinear' for node in onnx.load(variants[2]).graph.node)
+    assert any(node.op_type == 'MatMulNBits' for node in onnx.load(variants[3]).graph.node)
+    options = onnxruntime.SessionOptions()
+    options.add_session_config_entry('session.disable_quant_qdq', '1')
+    sessions = [onnxruntime.InferenceSession(str(variant), options,
+                                             providers=['CPUExecutionProvider'])
                 for variant in variants]
     states = [flatten(StreamingStep(net).template) for _ in variants]
     frontend = net.embedder.init_state(1, torch.device('cpu'))
@@ -47,7 +57,7 @@ def test_export_streaming_matches_reference(tmp_path, monkeypatch):
             feeds.update({spec['input']: tensor.detach().numpy()
                           for spec, tensor in zip(manifest['states'], states[variant_index], strict=True)})
             actual = session.run(None, feeds)
-            tolerance = 1e-5 if variant_index == 0 else 0.05
+            tolerance = tolerances[variant_index]
             for observed, wanted in zip(actual[:3], expected, strict=True):
                 np.testing.assert_allclose(observed, wanted.numpy(), atol=tolerance, rtol=0,
                                            err_msg=f'{variants[variant_index].name}, frame {index}')

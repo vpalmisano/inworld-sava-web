@@ -1,10 +1,17 @@
 # Exporting SAVA
 
-Activate your Python virtual environment, then install the dependencies using
-the same interpreter that will run the exporter and tests:
+Dependencies are declared in `export/pyproject.toml` (Python 3.12+). From the
+repository root, create the environment with [uv](https://docs.astral.sh/uv/):
 
 ```sh
-python -m pip install inworld-sava onnx 'onnxruntime>=1.32' onnx-ir
+uv sync --project export
+source export/.venv/bin/activate
+```
+
+Or install them with pip into an activated virtual environment:
+
+```sh
+python -m pip install ./export pytest
 ```
 
 Export the registered release, or pass a local SAVA safetensors checkpoint:
@@ -13,9 +20,14 @@ Export the registered release, or pass a local SAVA safetensors checkpoint:
 python export/export.py inworld/sava
 ```
 
-This creates `models/sava.onnx` (FP32), `models/sava-q4.onnx` (4-bit
-weight-only), `models/sava-q8.onnx` (dynamic 8-bit), and the shared
-`models/sava.json` manifest. The exporter requires a checkpoint with three
+This creates `models/sava.onnx` (FP32), `models/sava-fp16.onnx` (FP16-stored
+weights, lossless in practice), `models/sava-q8.onnx` (per-channel int8
+weights), `models/sava-q4.onnx` (4-bit `MatMulNBits`), and the shared
+`models/sava.json` manifest. The FP16 and Q8 variants only shrink the download:
+ONNX Runtime decodes their weights to FP32 when the session is created, so on
+WASM they run at FP32 speed (Q8 needs the `session.disable_quant_qdq`
+session option, which the worker sets). Q4 keeps 4-bit weights at runtime; it
+suits WebGPU but is several times slower than FP32 on WASM. The exporter requires a checkpoint with three
 lookahead frames. All variants take PCM and worklet-generated log-mel features;
 the manifest describes their initially zeroed recurrent state. Quantization can
 change predictions, and operator support depends on the browser and backend.
@@ -26,6 +38,5 @@ paths; quantized variants are written alongside the FP32 model.
 To verify export fidelity with a small random model:
 
 ```sh
-python -m pip install pytest onnxruntime
 python -m pytest -q export/test_export.py
 ```

@@ -13,7 +13,7 @@ npm test
 ```
 
 Run `npm run demo` and open http://localhost:5173 to try the demo. The demo can select
-the FP32, Q4, or Q8 model variants on WASM or WebGPU backends.
+the FP32, FP16-weight, Q8, or Q4 model variants on WASM or WebGPU backends.
 The demo loads Vue, Vuetify, and models from a CDN and requires network access.
 
 Example usage:
